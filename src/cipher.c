@@ -152,7 +152,8 @@ static int read_pass(const char *tips, char *buf, size_t *size)
     struct termios term1 = {0};
     if (tcgetattr(STDIN_FILENO, &term1) != 0)
     {
-        fprintf(stderr, "tcgetattr error(%d): %s\n", errno, strerror(errno));
+        errors_printf(g_err, "tcgetattr error(%d): %s\n", errno,
+                      strerror(errno));
         return RC_ERR_SYS;
     }
     struct termios term2 = term1;
@@ -162,7 +163,8 @@ static int read_pass(const char *tips, char *buf, size_t *size)
 
     if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &term2) != 0)
     {
-        fprintf(stderr, "tcsetattr1 error(%d): %s\n", errno, strerror(errno));
+        errors_printf(g_err, "tcsetattr1 error(%d): %s\n", errno,
+                      strerror(errno));
         return RC_ERR_SYS;
     }
     size_t len = 0;
@@ -192,7 +194,8 @@ static int read_pass(const char *tips, char *buf, size_t *size)
 
     if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &term1) != 0)
     {
-        fprintf(stderr, "tcsetattr2 error(%d): %s\n", errno, strerror(errno));
+        errors_printf(g_err, "tcsetattr2 error(%d): %s\n", errno,
+                      strerror(errno));
         return RC_ERR_SYS;
     }
     return RC_OK;
@@ -365,10 +368,10 @@ static int decryption(cipher_ptr ptr, BIO *in, BIO *out)
 
     if ((ctx = EVP_CIPHER_CTX_new()) == NULL)
         goto DECRYP_END;
-    if (EVP_DecryptInit_ex(ctx, ptr->cipher, NULL, NULL, NULL) != 1)
+
+    if (EVP_DecryptInit_ex(ctx, ptr->cipher, NULL, header.key, header.iv) != 1)
         goto DECRYP_END;
-    if (EVP_DecryptInit_ex(ctx, NULL, NULL, header.key, header.iv) != 1)
-        goto DECRYP_END;
+
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, header.tag_len,
                             header.tag) != 1)
         goto DECRYP_END;
@@ -397,8 +400,8 @@ static int decryption(cipher_ptr ptr, BIO *in, BIO *out)
 
     if ((rret = EVP_DecryptFinal_ex(ctx, pbuf, &wret)) != 1)
     {
-        fprintf(stderr, "EVP_DecryptFinal_ex return :%d\n", rret);
-        ok = RC_ERR_OPENSSL;
+        errors_printf(g_err, "EVP_DecryptFinal_ex return :%d\n", rret);
+        ok = RC_ERR_PASSWORD;
         goto DECRYP_END;
     }
     if (wret > 0)
@@ -413,8 +416,6 @@ DECRYP_END:
         EVP_CIPHER_CTX_free(ctx);
     if (ds != NULL)
         d_stream_free(&ds);
-    fprintf(stdout, "%s\n",
-            ok == RC_OK ? "Decryption SUCCESS" : "Decryption FAILED");
     return ok;
 }
 
@@ -426,10 +427,8 @@ static int encryption(cipher_ptr ptr, struct header *header, BIO *in, BIO *out)
     if ((ctx = EVP_CIPHER_CTX_new()) == NULL)
         goto ENCRYP_END;
 
-    if (EVP_EncryptInit_ex(ctx, ptr->cipher, NULL, NULL, NULL) != 1)
-        goto ENCRYP_END;
-
-    if (EVP_EncryptInit_ex(ctx, NULL, NULL, header->key, header->iv) != 1)
+    if (EVP_EncryptInit_ex(ctx, ptr->cipher, NULL, header->key, header->iv) !=
+        1)
         goto ENCRYP_END;
 
     int wret = 0;
@@ -478,8 +477,6 @@ ENCRYP_END:
         EVP_CIPHER_CTX_free(ctx);
     if (ds != NULL)
         d_stream_free(&ds);
-    // fprintf(stdout, "%s\n", ok == RCC_OK ? "Encryption SUCCESS" : "Encryption
-    // FAILED");
     return ok;
 }
 
@@ -978,7 +975,11 @@ static void encrypt_file(cipher_ptr ptr, const char *in_file,
         goto EF_END;
     }
 
-    encryption(ptr, &h, in, out);
+    if (encryption(ptr, &h, in, out) == RC_OK)
+        fprintf(stdout, "encrypt %s success\n", in_file);
+    else
+        fprintf(stdout, "encrypt %s fail\n", in_file);
+
 EF_END:
     if (in != NULL)
         BIO_free(in);
@@ -1067,6 +1068,20 @@ static void decrypt_file(cipher_ptr ptr, const char *in_file,
         goto DF_END;
     }
     ok = decryption(ptr, in, out);
+    if (ok == RC_OK)
+    {
+        fprintf(stdout, "decrypt %s success\n", in_file);
+    }
+    else
+    {
+        if (ok == RC_ERR_PASSWORD)
+        {
+            fprintf(stdout,
+                    "Error: Failed: wrong password or encrypted file has "
+                    "been tampered with\n");
+        }
+    }
+
 DF_END:
     if (in != NULL)
         BIO_free(in);
@@ -1120,9 +1135,17 @@ static void change_password_file(cipher_ptr ptr, const char *in_file)
 
     if ((mstream = d_stream_new()) == NULL)
         goto CPF_END;
-
-    if (decryption(ptr, in, mstream->io) != RC_OK)
+    int ret = 0;
+    if ((ret = decryption(ptr, in, mstream->io)) != RC_OK)
+    {
+        if (ret == RC_ERR_PASSWORD)
+        {
+            fprintf(stdout,
+                    "Error: Failed: wrong password or encrypted file has "
+                    "been tampered with\n");
+        }
         goto CPF_END;
+    }
 
     d_stream_flush(mstream);
 
@@ -1133,7 +1156,11 @@ static void change_password_file(cipher_ptr ptr, const char *in_file)
         goto CPF_END;
     struct header h = {0};
     header_init(ptr, &h);
-    encryption(ptr, &h, in, out);
+    if (encryption(ptr, &h, in, out) == RC_OK)
+        fprintf(stdout, "%s change password success\n", in_file);
+    else
+        fprintf(stdout, "%s change password fail\n", in_file);
+
 CPF_END:
     if (in != NULL)
         BIO_free(in);
@@ -1180,41 +1207,26 @@ void run(cipher_ptr ptr)
         goto RUN_END;
     if ((mstream = d_stream_new()) == NULL)
         goto RUN_END;
-    if (decryption(ptr, in, mstream->io) != RC_OK)
+    int ret = 0;
+    if ((ret = decryption(ptr, in, mstream->io)) != RC_OK)
+    {
+        if (ret == RC_ERR_PASSWORD)
+        {
+            fprintf(stdout,
+                    "Error: Failed: wrong password or encrypted file has "
+                    "been tampered with\n");
+        }
         goto RUN_END;
+    }
     d_stream_flush(mstream);
-    fprintf(stdout, "begin to run\n");
     if ((pid = fork()) == 0)
     {
-#if 0
-        char root_dir[64] = {0};
-        snprintf(root_dir, sizeof(root_dir), "./runcipher_%d", getpid());
-        if (mkdir(root_dir, 0660) != 0)
-        {
-            fprintf(stderr, "create dir %s fail:%s\n", root_dir,
-                    strerror(errno));
-            return;
-        }
-        if (chroot(root_dir) != 0)
-        {
-            fprintf(stderr, "chroot %s fail:%s\n", root_dir, strerror(errno));
-            return;
-        }
-        if (chdir("/") != 0)
-        {
-            fprintf(stderr, "chdir fail:%s\n", strerror(errno));
-            return;
-        }
-#endif
-
         const char *param = "-e";
         if (strcmp("bash", cli->interpreter) == 0 ||
             strcmp("sh", cli->interpreter) == 0 ||
             strcmp("python", cli->interpreter) == 0 ||
             strcmp("python3", cli->interpreter) == 0)
         {
-            // execlp(cli->interpreter, cli->interpreter, "-c", mstream->ptr,
-            // NULL);
             param = "-c";
         }
         else if (strcmp("php", cli->interpreter) == 0)
@@ -1233,7 +1245,7 @@ void run(cipher_ptr ptr)
         if (WIFEXITED(childStatus))
         {
             int status = WEXITSTATUS(childStatus);
-            fprintf(stdout, "child normal exit:%d\n", status);
+            fprintf(stdout, "run success code:%d\n", status);
         }
         else if (WIFSIGNALED(childStatus))
         {

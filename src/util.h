@@ -29,7 +29,9 @@ enum runcipher_code
     RC_ERR_NOT_SUPPORT = -7,
     RC_ERR_NO_PERMS = -8,
     RC_ERR_NO_ENT = 9,
-    RC_ERR_ENCRYPT_FILE = -10
+    RC_ERR_ENCRYPT_FILE = -10,
+    RC_ERR_PASSWORD = -11
+
 };
 
 void usage();
