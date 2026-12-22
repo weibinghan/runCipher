@@ -32,7 +32,7 @@ Follow the steps below to download dependencies and build the project:
 2. Download and compile project dependencies:
 
    ```bash
-   ./DownCompileDeps.sh
+   ./down_compile_deps.sh
    ```
 
 3. Build the project with CMake:
@@ -138,7 +138,7 @@ runCipher --change-password \
 2. 下载并编译项目依赖：
 
    ```bash
-   ./DownCompileDeps.sh
+   ./down_compile_deps.sh
    ```
 
 3. 使用 CMake 构建项目：
