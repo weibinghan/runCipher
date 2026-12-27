@@ -27,4 +27,4 @@ cd "${source_dir}/${OPENSSL_VESION}" || exit 1
 
 ./config --prefix="${local_dir}"   -static || exit 1
 
-make  install 
+make -j6  install
